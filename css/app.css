@@ -1096,3 +1096,31 @@ body.sheet-open { overflow: hidden; }
 .inbox-summary[lang="en"] .say::before { content: "Say  "; font-size: 14px; }
 .sum-text .label { font-size: 14px; font-weight: 700; color: var(--ink-soft); margin: 4px 0 0; }
 .sum-text .sum-edit-row .ghost svg { width: 20px; height: 20px; }
+/* 문장 카드: 한글로 적은 읽는 법은 작게, 긴 문장은 조금 작게 (위아래 잘리지 않게) */
+.sentence .say { font-size: 18px; font-weight: 600; line-height: 1.35; }
+.sentence .say::before { font-size: 14px; }
+.sentence.mid .en { font-size: clamp(26px, 6.4vw, 34px); }
+.sentence.mid .ko { font-size: 20px; }
+.sentence.long .en { font-size: clamp(22px, 5.6vw, 28px); }
+.sentence.long .ko { font-size: 18px; }
+.sentence.long .say { font-size: 16px; }
+.screen.fit .hint .cheer { font-size: 20px; }
+/* 예시 카드: '이 대답 고르기' 옆 작은 듣기 버튼 */
+.sugg-actions { display: flex; align-items: center; gap: 8px; }
+.sugg-actions.soft { justify-content: center; margin: 4px auto 12px; }
+.sugg-actions.soft .sugg-send.soft { margin: 0; }
+.sugg-actions:not(.soft) { padding: 0; }
+.sugg-actions:not(.soft) .sugg-send { flex: 1; }
+.sugg-hear { flex: 0 0 auto; width: 48px; height: 48px; border-radius: 14px; border: 2px solid var(--line); background: transparent; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; }
+.sugg-actions:not(.soft) .sugg-hear { border-radius: 0; border: 0; border-right: 2px solid var(--line); height: auto; align-self: stretch; width: 56px; }
+.sugg-hear svg { width: 22px; height: 22px; }
+.sugg-hear.playing { color: var(--primary); border-color: var(--primary); }
+.full-note { font-size: 15px; margin: 2px 0 0; text-align: center; }
+.letter-summary .nav .prev, .inbox-summary .nav .prev { white-space: nowrap; font-size: 18px; }
+/* 작은 화면·큰 글씨 휴대폰: 문장 카드 버튼을 조금 낮춰서 아래가 잘리지 않게 */
+.screen.fit.tighter .listen, .screen.fit.tighter .slow { min-height: 58px; }
+.screen.fit.tighter .mic { min-height: 56px; }
+.screen.fit.tighter .sentence .ko { font-size: 17px; }
+.screen.fit.tighter .sentence .say { font-size: 15px; }
+.screen.fit.tighter .hint .cheer { font-size: 18px; }
+.compare.practice .fixed-line { font-size: 24px; line-height: 1.3; }

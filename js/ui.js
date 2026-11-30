@@ -284,15 +284,19 @@ export function carousel(box, items, { action = '이 문장으로 대답하기',
             ${x.tag ? `<span class="sugg-tag">${esc(x.tag)}</span>` : ''}
             <span class="en" lang="${en ? 'ko' : 'en'}">${esc(x.en)}</span>
             ${x.ko ? `<small>${esc(x.ko)}</small>` : ''}
-            <span class="sugg-listen">${ICON.sound} ${en ? 'Listen' : '들어 보기'}</span>
           </button>
-          <button class="sugg-send ${soft ? 'soft' : ''}" type="button">${esc(action)}</button>
+          <div class="sugg-actions ${soft ? 'soft' : ''}">
+            ${onListen ? `<button class="sugg-hear" type="button" aria-label="${en ? 'Listen' : '들어 보기'}">${ICON.sound}</button>` : ''}
+            <button class="sugg-send ${soft ? 'soft' : ''}" type="button">${esc(action)}</button>
+          </div>
         </div>
         <button class="sugg-arrow" data-go="1" type="button" aria-label="${en ? 'Next example' : '다음 예시'}" ${i >= list.length - 1 ? 'disabled' : ''}>${CR}</button>
       </div>
       ${list.length > 1 ? `<div class="slide-dots sugg-dots">${list.map((_, k) => `<span class="${k === i ? 'on' : ''}"></span>`).join('')}<small>${i + 1} / ${list.length}</small></div>` : ''}`;
     box.querySelector('.sugg-main').addEventListener('click', () => { if (onListen) onListen(x, i); });
     box.querySelector('.sugg-send').addEventListener('click', () => { if (onPick) onPick(x, i); });
+    const hearBtn = box.querySelector('.sugg-hear');
+    if (hearBtn) hearBtn.addEventListener('click', () => { if (onListen) onListen(x, i, hearBtn); });
     box.querySelectorAll('.sugg-arrow').forEach((b) => b.addEventListener('click', () => move(Number(b.dataset.go))));
     const card = box.querySelector('.sugg-card');
     let sx = null;

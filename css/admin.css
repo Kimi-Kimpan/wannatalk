@@ -133,3 +133,15 @@ tbody tr:last-child td { border-bottom: 0; }
 .del-confirm[hidden] { display: none; }
 .removed-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .removed-row:last-child { border-bottom: 0; }
+
+/* 휴대폰에서는 옆으로 밀리지 않게: 중요한 칸만 남기고 줄바꿈 */
+@media (max-width: 760px) {
+  .table-scroll { overflow-x: hidden; }
+  table { table-layout: fixed; }
+  th:nth-child(2), td:nth-child(2), th:nth-child(4), td:nth-child(4),
+  th:nth-child(5), td:nth-child(5), th:nth-child(6), td:nth-child(6), th:nth-child(7), td:nth-child(7) { display: none; }
+  th:nth-child(1), td:nth-child(1) { width: 42%; }
+  td, th { overflow-wrap: anywhere; white-space: normal; padding-left: 6px; padding-right: 6px; }
+  .who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+body { overflow-x: hidden; }

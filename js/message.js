@@ -1,7 +1,7 @@
 // 메시지 보내기: 받는 사람 고르기(코드로 추가) → 무엇을 쓸지 고르기 → 클라우디아와 말로 쓰기(인사·하고 싶은 말·끝인사) → 고치고 보내기
 // 학습자(한국어 화면)와 가족(영어 화면)이 똑같이 씁니다.
-import { state, register, go, mount, on, $, esc, loading, avatar, ICON, hear, carousel, spotlight, clearSpotlight } from './ui.js';
-import { speak, canListen } from './speech.js';
+import { state, register, go, mount, on, $, esc, loading, avatar, ICON, hear, carousel, spotlight, clearSpotlight, celebrate } from './ui.js';
+import { speak, canListen, bestSimilarity } from './speech.js';
 import * as api from './api.js';
 
 const T = {
@@ -475,6 +475,43 @@ async function writeMessage(to, topic, replyTo) {
   }
 
   // 말한 뒤: 내가 한 말 ↔ 클라우디아가 고친 문장. 버튼은 화면 맨 아래에 항상 보이게.
+  // 따라 말하기: 들어 보고 직접 말해 본 뒤 편지에 넣어요
+  function practiceScreen(x, add) {
+    const P = writesKorean()
+      ? { label: 'Say it yourself first', listen: 'Listen', slow: 'Slowly', mic: 'Say it', use: 'Add to my message', back: 'Back', great: '🎉 Great! 🎉', again: 'Good try! I heard:', listening: 'Listening… say it in Korean' }
+      : { label: '편지에 넣기 전에 직접 말해 보세요', listen: '듣기', slow: '천천히 듣기', mic: '따라 말하기', use: '편지에 넣기', back: '이전', great: '🎉 아주 잘하셨어요! 🎉', again: '좋아요! 들린 말:', listening: '듣고 있어요… 따라 말해 보세요' };
+    const korean = writesKorean() && hasHangul(x.en);
+    frame(`<div class="compare practice">
+        <p class="label">${P.label}</p>
+        <p class="fixed-line" lang="${korean ? 'ko' : 'en'}">${esc(x.en)}</p>
+        ${korean && x.roman ? `<p class="say roman-line">${esc(x.roman)}</p>` : ''}
+        ${x.ko ? `<p class="muted">${esc(x.ko)}</p>` : ''}
+        <div class="listen-row">
+          <button class="listen" id="pPlay" type="button">${ICON.sound} ${P.listen}</button>
+          <button class="slow" id="pSlow" type="button">${P.slow}</button>
+        </div>
+        ${canListen ? `<button class="mic" id="pMic" type="button">${ICON.mic} ${P.mic}</button>` : ''}
+        <p class="hint" id="hint" aria-live="polite"></p>
+      </div>
+      <div class="nav bottom">
+        <button class="prev" id="pBack" type="button">${P.back}</button>
+        <button class="next" id="pUse" type="button">${P.use}</button>
+      </div>`, { compact: true });
+    const rate = korean ? 0.75 : 0.85;
+    on('pPlay', () => speak(x.en, { rate, button: $('pPlay') }));
+    on('pSlow', () => speak(x.en, { rate: 0.55, button: $('pPlay'), restart: true }));
+    on('pMic', async () => {
+      const alts = await hear($('pMic'), $('hint'), { lang: korean ? 'ko' : 'en', ui: writesKorean() ? 'en' : 'ko', listening: P.listening });
+      if (!alts || !$('hint')) return;
+      const sc = korean ? koSim(x.en, alts) : bestSimilarity(x.en, alts);
+      if (sc >= 0.8) { $('hint').innerHTML = `<span class="cheer">${P.great}</span>`; celebrate($('hint')); }
+      else $('hint').textContent = `${P.again} "${alts[0] || ''}"`;
+    });
+    on('pBack', () => compareScreen(x));
+    on('pUse', add);
+    setTimeout(() => { if ($('pPlay')) speak(x.en, { rate, button: $('pPlay') }); }, 300);
+  }
+
   function compareScreen(x) {
     const step = FLOW[si];
     // 같은 언어로 말했으면 낱말 비교, 다른 언어로 말했으면(번역) 그대로 나란히
@@ -499,7 +536,9 @@ async function writeMessage(to, topic, replyTo) {
       ${optionsFor(step).length ? `<button class="link-btn small" id="examples" type="button">${t.seeExamples}</button>` : ''}`, { compact: true });
     // 클라우디아가 한국어로 바꿔 준 문장: 읽어 주고, 로마자로 읽는 법을 보여 줘요
     on('howRead', () => { speak(x.en, { rate: 0.75, button: $('howRead') }); if (x.roman) $('romanRead').classList.remove('hidden'); });
-    on('useFixed', () => { lines.push({ en: x.en, ko: x.ko || '', step: si }); next(); });
+    // 배우는 사람은 고친 문장을 바로 넣지 않고 먼저 직접 따라 말해 봐요 (그대로 잘 말했으면 바로 넣어요)
+    const add = () => { lines.push({ en: x.en, ko: x.ko || '', step: si }); next(); };
+    on('useFixed', () => ((lang() === 'ko' || writesKorean()) && d.changed ? practiceScreen(x, add) : add()));
     on('examples', () => stepScreen());
     on('mic', () => speakNow(step));
   }
@@ -519,15 +558,28 @@ async function writeMessage(to, topic, replyTo) {
 const MAX_ROWS = 5;
 const SUM_T = {
   ko: { title: '이렇게 보낼게요', speak: '다시 말하기', edit: '수정', del: '삭제', up: '▲ 위로', down: '▼ 아래로', save: '저장', cancel: '취소',
-    add: '＋ 내용 추가하기', full: (n) => `편지는 ${n}문장까지예요. 더 넣으려면 하나를 지워 주세요.`, empty: '비어 있어요 · 🎤를 누르거나 글로 적어 주세요',
+    add: '＋ 내용 추가하기', full: (n) => `편지는 ${n}문장까지 쓸 수 있어요.`, empty: '비어 있어요 · 🎤를 누르거나 글로 적어 주세요',
     type: '영어로 적어 주세요', use: '이 문장 쓰기', hearAll: '전체 듣기', listening: '듣고 있어요… 한국어로 말해도 돼요',
     working: '고치고 있어요…', fail: '바꾸지 못했어요. 다시 말해 주세요.', newLine: '새 문장', heard: '들은 말', noLines: '보낼 문장이 없어요.' },
   en: { title: 'Ready to send', speak: 'Say again', edit: 'Edit', del: 'Delete', up: '▲ Up', down: '▼ Down', save: 'Save', cancel: 'Cancel',
-    add: '＋ Add a line', full: (n) => `A message has up to ${n} lines. Delete one to add more.`, empty: 'Empty · tap 🎤 or type it',
+    add: '＋ Add a line', full: (n) => `A message can have up to ${n} lines.`, empty: 'Empty · tap 🎤 or type it',
     type: 'Type in English', use: 'Use this', hearAll: 'Listen', listening: 'Listening…',
     working: 'Fixing it…', fail: 'That did not work. Please say it again.', newLine: 'New line', heard: 'You said', noLines: 'There is nothing to send.' },
 };
 SUM_T.enk = { ...SUM_T.en, type: 'Type in Korean', listening: 'Listening… English is fine', working: 'Putting it into Korean…' };
+// 한글 글자 단위 비슷한 정도 (따라 말하기 점수)
+function koSim(target, alts) {
+  const t = [...String(target || '').replace(/[^\uAC00-\uD7A3]/g, '')];
+  let best = 0;
+  for (const a of alts || []) {
+    const h = [...String(a || '').replace(/[^\uAC00-\uD7A3]/g, '')];
+    if (!t.length) continue;
+    const dp = Array.from({ length: t.length + 1 }, () => new Array(h.length + 1).fill(0));
+    for (let i = 1; i <= t.length; i++) for (let j = 1; j <= h.length; j++) dp[i][j] = t[i - 1] === h[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+    best = Math.max(best, dp[t.length][h.length] / t.length);
+  }
+  return best;
+}
 // 한 덩어리 글을 문장으로 나눠요
 function splitSentences(text) {
   return String(text || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?。？！])\s+/).map((x) => x.trim()).filter(Boolean);
@@ -565,9 +617,10 @@ function review(to, lines, replyTo, voice = null) {
         <div class="sum-text" id="sum${i}">${r.en ? `<p lang="en">${esc(r.en)}</p>${r.ko ? `<p class="muted sum-ko">${esc(r.ko)}</p>` : ''}` : `<p class="muted">${st.empty}</p>`}</div>
         <p class="hint sum-hint" id="hint${i}" aria-live="polite"></p>
       </div>`).join('')}
-        <button class="ghost sum-more" id="addLine" type="button" ${full ? 'disabled' : ''}>${st.add}</button>
+        ${full ? '' : `<button class="ghost sum-more" id="addLine" type="button">${st.add}</button>`}
       </div>
-      <p class="msg" id="msg" role="alert">${full ? st.full(MAX_ROWS) : ''}</p>
+      ${full ? `<p class="muted full-note">${st.full(MAX_ROWS)}</p>` : ''}
+      <p class="msg" id="msg" role="alert"></p>
       <div class="nav bottom">
         <button class="prev" id="hearAll" type="button">${ICON.sound} ${st.hearAll}</button>
         <button class="next" id="send" type="button">${t.send}</button>

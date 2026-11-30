@@ -418,7 +418,33 @@ async function letterStep(S) {
         <button class="primary mid" id="use" type="button">이 문장 사용하기</button>
       </div>`, { compact: true });
     on('again', () => runStep(n));
-    on('use', () => done(n, { en: x.en, ko: x.ko }));
+    // 고친 영어 문장은 바로 넣지 않고, 먼저 직접 따라 말해 봐요 (그대로 잘 말했으면 바로 넣어요)
+    on('use', () => (d.changed ? practice(n, x) : done(n, { en: x.en, ko: x.ko })));
+  }
+
+  // 따라 말하기: 클라우디아가 고친 문장을 들어 보고 직접 말해 본 뒤 편지에 넣어요
+  function practice(n, x) {
+    frame(n, `<div class="compare practice">
+        <p class="label">이 문장을 직접 말해 보세요</p>
+        <p class="fixed-line" lang="en">${esc(x.en)}</p>
+        ${x.ko ? `<p class="muted">${esc(x.ko)}</p>` : ''}
+        <div class="listen-row">
+          <button class="listen" id="play" type="button">${ICON.sound} 듣기</button>
+          <button class="slow" id="slow" type="button">천천히<br>듣기</button>
+        </div>
+        ${canListen ? `<button class="mic" id="mic" type="button">${ICON.mic} 따라 말하기</button>` : ''}
+        <p class="hint" id="hint" aria-live="polite"></p>
+      </div>
+      <div class="nav bottom">
+        <button class="prev" id="pBack" type="button">이전</button>
+        <button class="next" id="pUse" type="button">편지에 넣기</button>
+      </div>`, { compact: true, bubble: '편지에 넣기 전에 <b>한 번 들어 보고 직접 말해 보세요.</b>' });
+    on('play', () => say(x.en, S));
+    on('slow', () => say(x.en, S, 'play', true));
+    on('mic', () => repeatAfter(x.en));
+    on('pBack', () => compare(n, x));
+    on('pUse', () => done(n, { en: x.en, ko: x.ko }));
+    setTimeout(() => { if ($('play')) say(x.en, S); }, 300);
   }
 
   // 자유롭게 한 줄 더 말하기 (요약의 '내용 추가하기')
@@ -464,9 +490,10 @@ async function letterStep(S) {
           </span></div>
         <div class="sum-text" id="sum${i}">${r.item ? `<p lang="en">${esc(r.item.en)}</p>` : '<p class="muted">비어 있어요 · 돋보기를 눌러 채울 수 있어요</p>'}</div>
       </div>`).join('')}
-        <button class="ghost sum-more" id="addLine" type="button" ${full ? 'disabled' : ''}>＋ 내용 추가하기</button>
+        ${full ? '' : '<button class="ghost sum-more" id="addLine" type="button">＋ 내용 추가하기</button>'}
       </div>
-      <p class="msg" id="msg" role="alert">${full ? `편지는 ${MAX_LINES}문장까지예요. 더 넣으려면 하나를 지워 주세요.` : ''}</p>
+      ${full ? `<p class="muted full-note">편지는 ${MAX_LINES}문장까지 쓸 수 있어요.</p>` : ''}
+      <p class="msg" id="msg" role="alert"></p>
       <div class="nav bottom">
         <button class="prev" id="hearAll" type="button">${ICON.sound} 전체 듣기</button>
         <button class="next" id="send" type="button">보내기</button>
@@ -539,7 +566,7 @@ function cardsStep(S) {
     mark(S, k);
     mount(`<section class="screen fit">
       ${header(S, k / cards.length)}
-      <div class="sentence">
+      <div class="sentence ${it.en.length > 70 ? 'long' : it.en.length > 45 ? 'mid' : ''}">
         <p class="count">${k + 1} <span>/ ${cards.length}</span></p>
         <p class="ko">${esc(it.ko)}</p>
         <p class="en" lang="en">${esc(it.en)}</p>

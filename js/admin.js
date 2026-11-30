@@ -320,6 +320,44 @@ function row(u) {
   </tr>`;
 }
 
+// 레슨 맞추기: 학습자의 지금 단계·진도와 오늘 레슨을 내(관리자) 계정에 그대로 복사해서, 같은 화면을 볼 수 있어요.
+// 학습자의 자료는 바꾸지 않아요. 내 계정의 진도만 학습자와 같게 바뀌어요.
+async function syncLesson(u) {
+  const msg = $('syncMsg');
+  const btn = $('syncLesson');
+  const say = (t) => { if (msg) msg.textContent = t; };
+  try {
+    btn.disabled = true;
+    const { data: ses } = await sb.auth.getSession();
+    const me = ses && ses.session && ses.session.user.id;
+    if (!me) throw new Error('no session');
+    if (me === u.id) { say('지금 로그인한 계정이에요. 다른 학습자를 골라 주세요.'); btn.disabled = false; return; }
+    say('레슨을 맞추는 중이에요…');
+    const { data: p, error: pe } = await sb.from('profiles').select('level,day,placement,learn_lang,ko_day,ko_level').eq('id', u.id).single();
+    if (pe || !p) throw pe || new Error('no profile');
+    const ko = p.learn_lang === 'ko';
+    const day = ko ? 1000 + (p.ko_day || 1) : (p.day || 1);
+    const { data: pk } = await sb.from('daily_packs').select('level,topic,content').eq('user_id', u.id).eq('day', day).maybeSingle();
+    await sb.from('daily_packs').delete().eq('user_id', me).eq('day', day);
+    if (pk) {
+      const { error: ie } = await sb.from('daily_packs').insert({ user_id: me, day, level: pk.level, topic: pk.topic, content: pk.content });
+      if (ie) throw ie;
+    }
+    const patch = ko
+      ? { learn_lang: 'ko', ko_day: p.ko_day || 1, ko_level: p.ko_level || 1, ko_last_done: null }
+      : { learn_lang: 'en', level: p.level, day: p.day || 1, placement: p.placement || { level: p.level, synced: true }, last_done_date: null };
+    const { error: ue } = await sb.from('profiles').update(patch).eq('id', me);
+    if (ue) throw ue;
+    // 내 기기에 남은 '이어서 하기' 기록은 지워요 (학습자와 같은 곳부터 시작)
+    try { localStorage.removeItem('wt-progress'); localStorage.removeItem('wt-ko-progress'); } catch (e) { /* 무시 */ }
+    say(`${u.name || '학습자'}님과 같은 ${ko ? `한국어 ${p.ko_day || 1}일 차` : `${p.level}단계 · ${p.day || 1}일 차`} 레슨으로 맞췄어요.${pk ? '' : ' (오늘 레슨이 아직 만들어지지 않아서, 열면 새로 만들어져요.)'} 학습 화면으로 이동해요…`);
+    setTimeout(() => { location.href = './'; }, 1500);
+  } catch (e) {
+    btn.disabled = false;
+    say('맞추지 못했어요: ' + (e && e.message ? e.message : '다시 눌러 주세요.'));
+  }
+}
+
 // 사용자 자세히 ----------------------------------------------------------------------
 async function openUser(id) {
   selected = id;
@@ -344,6 +382,7 @@ async function openUser(id) {
     <div class="panel-head">
       <div><h2>${esc(u.name || u.email)}</h2><span class="muted">${esc(u.email)} · 가입 ${fmtDate(u.created_at)}</span></div>
       <div class="row">
+        ${u.role === 'learner' ? '<button class="btn primary" id="syncLesson" type="button">이 레슨 내 계정에서 보기</button>' : ''}
         <button class="btn" id="copyMemoir" type="button">자서전 자료 복사</button>
         <button class="btn primary" id="dlMemoir" type="button">자서전 자료 내려받기 (.md)</button>
         ${isOwner && adminIds[id] !== 'owner' ? `<button class="btn" id="adminToggle" type="button">${adminIds[id] ? '관리자 권한 빼기' : '관리자 권한 주기'}</button>` : ''}
@@ -351,6 +390,7 @@ async function openUser(id) {
         <button class="btn danger" id="delUser" type="button">계정 삭제</button>
       </div>
     </div>
+    <p class="muted" id="syncMsg" role="status"></p>
     <div class="del-confirm" id="resetConfirm" hidden>
       <span><b>${esc(u.name || u.email)}</b> 계정을 방금 가입한 상태로 되돌릴까요? 이름·태그·실력 테스트·진도와 레슨, 이야기 노트, 자서전 기록이 <b>모두 지워지고 되돌릴 수 없어요.</b> 로그인 정보와 편지는 그대로예요. 다음에 앱을 열면 이름 입력과 처음 질문부터 다시 시작해요.</span>
       <span class="row"><button class="btn danger" id="resetYes" type="button">되돌리기</button><button class="btn" id="resetNo" type="button">취소</button></span>
@@ -434,6 +474,7 @@ async function openUser(id) {
   show('memoir');
 
   const md = memoirMarkdown(u, E, N);
+  if ($('syncLesson')) $('syncLesson').addEventListener('click', () => syncLesson(u));
   $('copyMemoir').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(md); $('copyMemoir').textContent = '복사했어요'; }
     catch (e) { $('copyMemoir').textContent = '복사가 안 돼요'; }
