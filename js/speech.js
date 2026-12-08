@@ -196,7 +196,7 @@ function naturalAudio(text) {
       const r = await ai('tts', { text, level: voiceLevel }, 25000);
       if (!r || !r.audio) throw new Error('no audio');
       blob = toBlob(r.audio, r.mime);
-      try { const c = await caches.open(TTS_CACHE); await c.put(key, new Response(blob, { headers: { 'Content-Type': blob.type } })); } catch (e) { /* 무시 */ }
+      try { const c = await caches.open(TTS_CACHE); await c.put(key, new Response(blob, { headers: { 'Content-Type': blob.type, 'X-Saved': String(Date.now()) } })); } catch (e) { /* 무시 */ }
     }
     failures = 0;
     const url = URL.createObjectURL(blob);
@@ -238,15 +238,28 @@ export function preloadAudio(texts, { wait = 2, maxMs = 7000 } = {}) {
 }
 
 // 저장해 둔 소리가 너무 많아지면 오래된 것부터 지웁니다.
+// 앱을 열 때마다 지난 레슨의 소리를 지워요: 받은 지 하루 반이 넘은 소리는 지우고, 많아도 최근 120개까지만 남겨요.
+// (오늘 레슨 소리는 홈에서 다시 받아 둬요. 지난 레슨을 다시 하면 그때 새로 받아요.)
+const KEEP_MS = 36 * 3600 * 1000;
+const KEEP_MAX = 120;
 async function pruneCache() {
   try {
+    for (const old of ['wt-tts', 'wt-tts-2', 'wt-tts-3']) await caches.delete(old);   // 예전 저장소
     const c = await caches.open(TTS_CACHE);
     const keys = await c.keys();
-    for (const k of keys.slice(0, Math.max(0, keys.length - 400))) await c.delete(k);
-    await caches.delete('wt-tts'); // 예전 저장소
+    const now = Date.now();
+    const keep = [];
+    for (const k of keys) {
+      const r = await c.match(k);
+      const at = Number(r && r.headers.get('X-Saved')) || 0;
+      if (!at || now - at > KEEP_MS) await c.delete(k);
+      else keep.push([at, k]);
+    }
+    keep.sort((a, b) => a[0] - b[0]);
+    for (const [, k] of keep.slice(0, Math.max(0, keep.length - KEEP_MAX))) await c.delete(k);
   } catch (e) { /* 무시 */ }
 }
-setTimeout(pruneCache, 8000);
+setTimeout(pruneCache, 3000);
 
 // 한 번 재생. 'ok' 끝까지 들음 · 'stopped' 중간에 멈춤 · 'failed' 재생 못 함
 function playUrl(url, { rate = 0.85 } = {}, my) {
@@ -401,7 +414,7 @@ function pcmToWav(bytes, rate) {
   return new Blob([h, bytes], { type: 'audio/wav' });
 }
 async function saveBlob(text, blob) {
-  try { const c = await caches.open(TTS_CACHE); await c.put(cacheKey(text), new Response(blob, { headers: { 'Content-Type': blob.type } })); } catch (e) { /* 무시 */ }
+  try { const c = await caches.open(TTS_CACHE); await c.put(cacheKey(text), new Response(blob, { headers: { 'Content-Type': blob.type, 'X-Saved': String(Date.now()) } })); } catch (e) { /* 무시 */ }
 }
 // 이미 받아 둔 소리가 있는지 (있으면 보통 방법으로 바로 틀어요)
 async function haveAudio(text) {
