@@ -480,7 +480,7 @@ Return JSON:
 // ---------------------------------------------------------------------------
 // 자연스러운 목소리: OpenAI 먼저, 안 되면 Gemini. 둘 다 안 되면 앱이 기기 목소리로 읽습니다.
 const OPENAI_TTS = ["gpt-4o-mini-tts", "tts-1"];
-const TTS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts", "gemini-3.8-flash-lite-tts"];
+const TTS_MODELS = ["gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"];
 const PACE: Record<number, string> = {
   1: "Speak very slowly and very clearly, with small pauses between words, like a patient, kind teacher talking to an older beginner.",
   2: "Speak slowly and clearly, like a patient, kind teacher.",
@@ -513,10 +513,10 @@ async function timed(url: string, init: RequestInit, ms: number): Promise<Respon
   }
 }
 
-async function openaiSpeech(text: string, level: number): Promise<{ audio: string; mime: string; model: string } | null> {
+async function openaiSpeech(text: string, level: number, voiceOverride?: string): Promise<{ audio: string; mime: string; model: string } | null> {
   const key = Deno.env.get("OPENAI_API_KEY");
   if (!key) return null;
-  const voice = Deno.env.get("OPENAI_TTS_VOICE") || "coral";
+  const voice = voiceOverride || Deno.env.get("OPENAI_TTS_VOICE") || "coral";
   for (const model of (Deno.env.get("OPENAI_TTS_MODELS") || OPENAI_TTS.join(",")).split(",").map((m) => m.trim()).filter(Boolean)) {
     const body: Record<string, unknown> = { model, voice, input: text, response_format: "mp3" };
     if (!model.startsWith("tts-")) body.instructions = (PACE[level] || PACE[2]) + (/[\uAC00-\uD7A3]/.test(text) ? " The text is Korean: read it in natural, standard Seoul Korean." : "");
@@ -541,24 +541,43 @@ async function openaiSpeech(text: string, level: number): Promise<{ audio: strin
   return null;
 }
 
-async function speech(b: any, m?: Meter) {
-  const text = clip(b.text, 500).trim();
-  if (!text) throw new GeminiError(400, "empty text");
-  const level = levelOf(b.level);
-  const oa = await openaiSpeech(text, level);
-  if (oa) { m?.push({ provider: "openai", model: oa.model, units: text.length, cost: text.length * TTS_PER_CHAR }); return oa; }
+// 클라우디아 목소리 설정 (관리자 대시보드에서 고른 값, app_config 의 'tts'). 1분 동안 기억해요.
+// OpenAI 음성 모델(gpt-4o-mini-tts 등)은 2027-01-06에 꺼져서, 기본은 Gemini 음성이에요.
+let ttsCfg: { at: number; v: any } = { at: 0, v: null };
+async function ttsConfig(b: any) {
+  if (Date.now() - ttsCfg.at < 60000 && ttsCfg.v) return ttsCfg.v;
+  let v: any = { provider: "gemini", voice: Deno.env.get("TTS_VOICE") || "Sulafat", style: false };
+  try {
+    if (b._db) {
+      const { data } = await b._db.from("app_config").select("value").eq("key", "tts").maybeSingle();
+      if (data && data.value) v = { ...v, ...data.value };
+    }
+  } catch { /* 기본값 */ }
+  ttsCfg = { at: Date.now(), v };
+  return v;
+}
+const VOICE_RE = /^[A-Za-z][A-Za-z0-9-]{1,30}$/;
+const STYLE: Record<number, string> = {
+  1: "Read this aloud very slowly and clearly, like a patient, kind teacher talking to an older beginner",
+  2: "Read this aloud slowly and clearly, like a patient, kind teacher",
+  3: "Read this aloud clearly at a calm pace, like a kind teacher",
+  4: "Read this aloud at a natural, calm pace, like a kind teacher",
+  5: "Read this aloud at a natural pace, like a friendly teacher",
+};
 
+async function geminiSpeech(text: string, level: number, voice: string, style: boolean, m?: Meter) {
   const key = Deno.env.get("GEMINI_API_KEY");
-  if (!key) throw new GeminiError(502, "TTS failed");
-  const voice = Deno.env.get("TTS_VOICE") || "Sulafat";
+  if (!key) return null;
+  const korean = /[\uAC00-\uD7A3]/.test(text);
+  // style: 말투 지시를 앞에 붙여요 (모델이 지시문까지 읽는지 관리자 화면에서 확인한 뒤 켜요)
+  const prompt = style ? `${STYLE[level] || STYLE[2]}${korean ? ", in natural standard Seoul Korean" : ""}:\n${text}` : text;
   let lastErr: GeminiError | null = null;
-  for (const model of TTS_MODELS) {
+  for (const model of (Deno.env.get("TTS_MODELS") || TTS_MODELS.join(",")).split(",").map((x) => x.trim()).filter(Boolean)) {
     const t0 = Date.now();
     let res: Response;
     try {
       res = await callGemini(model, key, {
-        // 지시문을 붙이면 그 문장까지 소리 내어 읽어서, 읽을 문장만 보냅니다.
-        contents: [{ role: "user", parts: [{ text }] }],
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
@@ -569,11 +588,11 @@ async function speech(b: any, m?: Meter) {
       console.error("tts timeout", model);
       continue;
     }
-    console.log("tts", model, res.status, Date.now() - t0, "ms");
+    console.log("tts", model, voice, res.status, Date.now() - t0, "ms");
     if (res.ok) {
       const data = await res.json();
       const part = data?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
-      if (part) { m?.push({ provider: "gemini", model, units: text.length, cost: 0 }); return { audio: part.inlineData.data, mime: part.inlineData.mimeType || "audio/L16;rate=24000", model }; }
+      if (part) { m?.push({ provider: "gemini", model, units: text.length, cost: 0 }); return { audio: part.inlineData.data, mime: part.inlineData.mimeType || "audio/L16;rate=24000", model, voice }; }
       lastErr = new GeminiError(502, "no audio");
       continue;
     }
@@ -581,7 +600,36 @@ async function speech(b: any, m?: Meter) {
     console.error("tts error", model, res.status, t.slice(0, 200));
     lastErr = new GeminiError(res.status, t.slice(0, 300));
   }
-  throw lastErr || new GeminiError(502, "TTS failed");
+  if (lastErr) console.error("gemini tts failed", lastErr.status, lastErr.message.slice(0, 120));
+  return null;
+}
+
+async function speech(b: any, m?: Meter) {
+  const text = clip(b.text, 500).trim();
+  if (!text) throw new GeminiError(400, "empty text");
+  const level = levelOf(b.level);
+  const cfg = await ttsConfig(b);
+  // 관리자 화면의 목소리 비교: provider / voice / style 을 그 자리에서 바꿔 들어 봐요
+  const provider = b.provider === "openai" || b.provider === "gemini" ? b.provider : cfg.provider;
+  const voice = VOICE_RE.test(String(b.voice || "")) ? String(b.voice) : (VOICE_RE.test(String(cfg.voice || "")) ? cfg.voice : "Sulafat");
+  const style = typeof b.style === "boolean" ? b.style : !!cfg.style;
+  const tryOpenAI = async () => {
+    const oa = await openaiSpeech(text, level, provider === "openai" && b.voice ? voice.toLowerCase() : undefined);
+    if (oa) m?.push({ provider: "openai", model: oa.model, units: text.length, cost: text.length * TTS_PER_CHAR });
+    return oa;
+  };
+  if (provider === "openai") {
+    const oa = await tryOpenAI();
+    if (oa) return oa;
+    const g = await geminiSpeech(text, level, VOICE_RE.test(String(cfg.voice || "")) ? cfg.voice : "Sulafat", style, m);
+    if (g) return g;
+  } else {
+    const g = await geminiSpeech(text, level, voice, style, m);
+    if (g) return g;
+    const oa = await tryOpenAI();   // 2027-01-06 전까지만 쓸 수 있는 예비
+    if (oa) return oa;
+  }
+  throw new GeminiError(502, "TTS failed");
 }
 
 // ---------------------------------------------------------------------------
@@ -988,6 +1036,7 @@ Deno.serve(async (req) => {
 
   // 이 사용자의 배경은 서버가 직접 읽어 옵니다 (앱에서 보낸 값은 쓰지 않아요)
   delete b._bg;
+  delete b._db;
   let gone = false;
   if (b && ["pack", "check", "chat", "compose", "kopack", "kocheck"].includes(b.action)) {   // 주제를 고르는 일에만 읽어 와요
     try {
@@ -999,6 +1048,9 @@ Deno.serve(async (req) => {
   }
 
   if (gone) return json({ error: "unauthorized" }, 401);
+  if (b && b.action === "tts") {
+    try { b._db = createClient(url, key, { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${token}` } } }); } catch { /* 기본값 */ }
+  }
   const meter: Meter = [];
   const handlers: Record<string, (b: any, m: Meter) => Promise<any>> = {
     pack: makePack, check: checkAnswer, chat: chatTurn, letter: readLetter, polish: polishReply, translate: translateLetter,

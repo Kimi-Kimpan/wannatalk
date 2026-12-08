@@ -1,5 +1,6 @@
 // WannaTalk 관리자 화면
-import { sb, configured, signInWithLink, freshLogin, inIOSBrowser, handoffCopy, loginWithId } from './api.js';
+import { sb, ai, configured, signInWithLink, freshLogin, inIOSBrowser, handoffCopy, loginWithId } from './api.js';
+import { toAudioBlob } from './speech.js';
 import { TOPICS, LEVEL_NAMES } from './content.js';
 import { TOTAL_DAYS } from './config.js';
 
@@ -252,6 +253,8 @@ function render() {
       <div class="tile"><div class="label">자서전 기록</div><div class="value">${entries}</div><div class="sub">모인 대답 수</div></div>
     </div>
 
+    <section class="panel" id="voicePanel"><div class="panel-head"><h2>클라우디아 목소리</h2></div><p class="empty">불러오는 중…</p></section>
+
     <section class="panel" id="usage"><div class="panel-head"><h2>AI 사용량</h2></div><p class="empty">불러오는 중…</p></section>
 
     <section class="panel">
@@ -280,6 +283,7 @@ function render() {
     <section id="detail"></section>`;
 
   $('refresh').addEventListener('click', loadUsers);
+  voicePanel();
   root.querySelectorAll('.removed-row').forEach((r) => {
     const id = r.dataset.id;
     r.querySelector('.act-restore').addEventListener('click', async () => {
@@ -318,6 +322,71 @@ function row(u) {
     <td>${seenPill(lastSeen(u))} <span class="muted">${ago(lastSeen(u))}</span></td>
     <td class="num">${learner ? (Number(u.letters_pending) ? `<span class="pill warn">${u.letters_pending}통</span>` : '0') : '-'}</td>
   </tr>`;
+}
+
+// 클라우디아 목소리 고르기 -------------------------------------------------------------
+// OpenAI 음성(gpt-4o-mini-tts)은 2027-01-06에 꺼져요. Gemini 음성 중에서 골라 저장하면 모든 사용자에게 적용돼요.
+const GEMINI_VOICES = [
+  ['Sulafat', '따뜻한'], ['Achernar', '부드러운'], ['Vindemiatrix', '다정한'], ['Aoede', '산뜻한'], ['Kore', '또렷한'],
+  ['Leda', '젊은'], ['Despina', '매끄러운'], ['Callirrhoe', '편안한'], ['Autonoe', '밝은'], ['Gacrux', '차분한 어른'],
+];
+async function voicePanel() {
+  const box = $('voicePanel');
+  if (!box) return;
+  let cur = { provider: 'gemini', voice: 'Sulafat', style: false };
+  try { const { data } = await sb.from('app_config').select('value').eq('key', 'tts').maybeSingle(); if (data && data.value) cur = { ...cur, ...data.value }; } catch (e) { /* 기본 */ }
+  const row = (prov, name, desc) => {
+    const on = cur.provider === prov && (prov === 'openai' || cur.voice === name);
+    return `<div class="voice-row ${on ? 'on' : ''}" data-p="${prov}" data-v="${esc(name)}">
+      <div class="who"><b>${esc(name)}</b> <small>${esc(desc)}</small>${on ? ' <span class="pill">지금 목소리</span>' : ''}</div>
+      <div class="row">
+        <button class="btn v-en" type="button">▶ 영어</button>
+        <button class="btn v-ko" type="button">▶ 한국어</button>
+        <span class="muted v-ms"></span>
+        <button class="btn ${on ? '' : 'primary'} v-pick" type="button" ${on ? 'disabled' : ''}>이 목소리로</button>
+      </div></div>`;
+  };
+  box.innerHTML = `<div class="panel-head"><h2>클라우디아 목소리</h2><span class="muted">OpenAI 목소리는 2027년 1월 6일에 꺼져요</span></div>
+    <div class="voice-opts">
+      <label>영어 문장 <input id="vEn" type="text" value="Good morning, Yongho! Today we will talk about your weekend. Take your time."></label>
+      <label>한국어 문장 <input id="vKo" type="text" value="안녕하세요! 오늘은 주말 이야기를 해 볼까요? 천천히 말해도 괜찮아요."></label>
+      <label>빠르기 <select id="vLevel"><option value="1">1단계 (아주 천천히)</option><option value="3" selected>3단계</option><option value="5">5단계 (보통)</option></select></label>
+      <label class="chk"><input id="vStyle" type="checkbox" ${cur.style ? 'checked' : ''}> 말투 지시 붙이기 <small class="muted">(천천히·다정하게. 지시문까지 읽어 버리면 끄세요)</small></label>
+    </div>
+    <div class="list">${GEMINI_VOICES.map(([n, d]) => row('gemini', n, d)).join('')}${row('openai', 'coral', 'OpenAI · 지금까지 쓰던 목소리 · 1월 6일까지')}</div>
+    <p class="muted" id="vMsg" role="status"></p>`;
+  let audio = null;
+  const play = async (r, ko) => {
+    const p = r.dataset.p, v = r.dataset.v;
+    const ms = r.querySelector('.v-ms');
+    ms.textContent = '만드는 중…';
+    const t0 = performance.now();
+    try {
+      const out = await ai('tts', { text: $(ko ? 'vKo' : 'vEn').value.trim(), level: Number($('vLevel').value), provider: p, voice: v, style: $('vStyle').checked }, 30000);
+      if (!out || !out.audio) throw new Error('no audio');
+      ms.textContent = `${((performance.now() - t0) / 1000).toFixed(1)}초 · ${out.model || ''}${out.voice && out.voice !== v ? ` (${out.voice})` : ''}`;
+      if (audio) audio.pause();
+      audio = new Audio(URL.createObjectURL(toAudioBlob(out.audio, out.mime)));
+      audio.play();
+    } catch (e) { ms.textContent = '실패: ' + (e && e.message ? e.message : ''); }
+  };
+  box.querySelectorAll('.voice-row').forEach((r) => {
+    r.querySelector('.v-en').addEventListener('click', () => play(r, false));
+    r.querySelector('.v-ko').addEventListener('click', () => play(r, true));
+    r.querySelector('.v-pick').addEventListener('click', async () => {
+      const value = { provider: r.dataset.p, voice: r.dataset.p === 'openai' ? (cur.voice || 'Sulafat') : r.dataset.v, style: $('vStyle').checked };
+      const { error } = await sb.from('app_config').upsert({ key: 'tts', value, updated_at: new Date().toISOString() });
+      if (error) { $('vMsg').textContent = '저장하지 못했어요: ' + error.message; return; }
+      $('vMsg').textContent = '저장했어요. 서버에는 1분 안에, 사용자 앱에는 다음에 열 때 적용돼요.';
+      voicePanel();
+    });
+  });
+  $('vStyle').addEventListener('change', async () => {
+    const value = { ...cur, style: $('vStyle').checked };
+    const { error } = await sb.from('app_config').upsert({ key: 'tts', value, updated_at: new Date().toISOString() });
+    $('vMsg').textContent = error ? '저장하지 못했어요.' : `말투 지시를 ${value.style ? '켰어요' : '껐어요'}.`;
+    if (!error) cur = value;
+  });
 }
 
 // 레슨 맞추기: 학습자의 지금 단계·진도와 오늘 레슨을 내(관리자) 계정에 그대로 복사해서, 같은 화면을 볼 수 있어요.

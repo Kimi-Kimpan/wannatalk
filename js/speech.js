@@ -5,7 +5,7 @@
 // - 말 알아듣기: 마이크로 직접 녹음해서 서버가 받아 적습니다.
 //   (아이폰 홈 화면 앱에서는 브라우저 내장 음성 인식이 동작하지 않습니다.)
 //   녹음이 안 되는 기기에서만 브라우저 내장 음성 인식을 씁니다.
-import { ai } from './api.js';
+import { ai, sb } from './api.js';
 
 const synth = window.speechSynthesis || null;
 let voice = null;
@@ -144,7 +144,7 @@ let pauseUntil = 0;         // 계속 안 되면 1분 동안은 기기 목소리
 const naturalReady = () => Date.now() >= pauseUntil;
 const pending = new Map();  // 받고 있는 소리
 const urls = new Map();     // 받은 소리 (최근 40개)
-const TTS_CACHE = 'wt-tts-3';
+const TTS_CACHE = 'wt-tts-4';
 
 function toBlob(b64, mime) {
   const bin = atob(b64);
@@ -163,8 +163,18 @@ function toBlob(b64, mime) {
 }
 
 function cacheKey(text) {
-  return location.origin + '/__tts/v3/' + (voiceLevel <= 1 ? 1 : voiceLevel <= 3 ? 2 : 4) + '/' + encodeURIComponent(text.slice(0, 300));
+  return location.origin + '/__tts/v4/' + voiceTag + '/' + (voiceLevel <= 1 ? 1 : voiceLevel <= 3 ? 2 : 4) + '/' + encodeURIComponent(text.slice(0, 300));
 }
+// 클라우디아 목소리가 바뀌면 저장해 둔 소리도 새로 받아요 (관리자가 고른 목소리 이름이 저장 주소에 들어가요)
+let voiceTag = 'x';
+export async function loadVoiceTag() {
+  try {
+    const { data } = await sb.from('app_config').select('value').eq('key', 'tts').maybeSingle();
+    if (data && data.value) voiceTag = `${data.value.provider || 'g'}-${data.value.voice || ''}-${data.value.style ? 1 : 0}`.replace(/[^A-Za-z0-9-]/g, '');
+  } catch (e) { /* 기본 */ }
+  try { caches.delete('wt-tts-3'); } catch (e) { /* 무시 */ }
+}
+export function toAudioBlob(b64, mime) { return toBlob(b64, mime); }
 function remember(key, url) {
   urls.set(key, url);
   if (urls.size > 40) {

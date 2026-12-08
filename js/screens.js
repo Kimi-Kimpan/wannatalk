@@ -3,6 +3,7 @@ import { state, register, go, mount, on, $, esc, today, loading, errorScreen, av
 import { prepareDay } from './learn.js';
 import { readable } from './message.js';
 import * as api from './api.js';
+import { loadVoiceTag } from './speech.js';
 import { TOPICS, topicForDay, cycleForDay, LEVEL_NAMES, personalizeTopics } from './content.js';
 import { TOTAL_DAYS } from './config.js';
 
@@ -263,6 +264,7 @@ export async function boot() {
   loading(L('불러오는 중이에요…', 'Loading…'));
   try {
     if (!state.user) state.user = await api.currentUser();
+    if (state.user) await Promise.race([loadVoiceTag(), new Promise((r) => setTimeout(r, 1500))]);
     if (!state.user) return go('login');
     let p = await api.getProfile(state.user.id);
     if (!p) {
