@@ -1124,3 +1124,11 @@ body.sheet-open { overflow: hidden; }
 .screen.fit.tighter .sentence .say { font-size: 15px; }
 .screen.fit.tighter .hint .cheer { font-size: 18px; }
 .compare.practice .fixed-line { font-size: 24px; line-height: 1.3; }
+/* 기다리는 화면의 팁 */
+.loading-screen .tip-card { margin: 28px auto 0; max-width: 420px; padding: 16px 18px; border: 2px solid var(--line); border-radius: 18px; background: var(--card); text-align: left; }
+.loading-screen .tip-card .label { margin: 0 0 6px; font-size: 15px; font-weight: 800; color: var(--ink-soft); }
+.loading-screen .tip-text { margin: 0; font-size: 20px; line-height: 1.5; min-height: 4.5em; transition: opacity .25s; }
+.loading-screen .tip-text.fade { opacity: 0; }
+.loading-screen .tip-dots { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
+.loading-screen .tip-dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.loading-screen .tip-dots span.on { background: var(--primary); }

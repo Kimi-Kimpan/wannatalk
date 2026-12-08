@@ -1,7 +1,7 @@
 // 한국어 하루 레슨 (영어 화면): 문장 카드 → 낱말 → 묻고 답하기 → (편지가 있으면) 답장
 // 영어 레슨(learn.js)과 같은 모양의 화면을 쓰고, 내용만 한국어예요.
-import { state, register, go, mount, on, $, esc, topBar, shuffle, today, loading, errorScreen, avatar, ICON, hear, celebrate, carousel, spotlight, clearSpotlight } from './ui.js';
-import { speak, prefetch, canListen } from './speech.js';
+import { state, register, go, mount, on, $, esc, topBar, shuffle, today, loading, loadingText, errorScreen, avatar, ICON, hear, celebrate, carousel, spotlight, clearSpotlight } from './ui.js';
+import { speak, prefetch, preloadAudio, canListen } from './speech.js';
 import * as api from './api.js';
 import { romanOn, romanLine, romanSwitch, bindRoman } from './kokeys.js';
 
@@ -61,11 +61,19 @@ async function makeOrGet(n) {
   if (!validPack(content)) throw new api.AIError('ai_error');
   return await api.savePack(day, content.level || p.ko_level || 1, `ko:${content.topic || 'me'}`, tidy(content));
 }
-// 홈에서 미리 만들어 둬요 (누르면 바로 시작)
+const TIPS = [
+  'Korean sentences end with the verb: <b lang="ko">커피를 마셔요</b> = coffee (I) drink.',
+  '<b lang="ko">-요</b> at the end makes a sentence polite. Use it with family and new friends.',
+  'You can answer in <b>English</b>. Klaudia will show you how to say it in Korean.',
+  '<b lang="ko">ㅇ</b> at the start of a syllable is silent: <b lang="ko">아</b> sounds like “a”.',
+  'Say it <b>out loud</b>. Speaking helps you remember more than reading.',
+];
+const lessonTexts = (c) => [...(c.cards || []).map((x) => x.ko), ...(c.words || []).map((x) => x.ko), ...(c.questions || []).map((q) => q.ko)];
+// 홈에서 미리 만들어 둬요 (누르면 바로 시작). 레슨에 나올 소리까지 받아 둬요.
 export function prepareKoDay() {
   const p = state.profile;
   if (!p || !p.ko_level) return;
-  loadPack(p.ko_day || 1).catch(() => {});
+  loadPack(p.ko_day || 1).then((pack) => preloadAudio(lessonTexts(pack.content), { wait: 99, maxMs: 120000 })).catch(() => {});
 }
 
 // 진행 상황 (중간에 나가도 이어서) --------------------------------------------------------
@@ -101,8 +109,8 @@ register('ko-day', async (opts = {}) => {
   if (!p.ko_level) return go('ko-level');
   const n = p.ko_day || 1;
   const review = !!opts.review;
-  loading('Klaudia is preparing today’s lesson…');
-  const slow = setTimeout(() => { const el = document.querySelector('.screen .lead'); if (el) el.textContent = 'Almost there. A new lesson takes about 30 seconds…'; }, 12000);
+  loading('Klaudia is preparing today’s lesson…', { tips: TIPS, en: true });
+  const slow = setTimeout(() => loadingText('Almost there. A new lesson takes about 30 seconds…'), 12000);
   let pack;
   const letterP = api.pendingLetter(state.user.id).catch(() => null);
   try { pack = await loadPack(n); }
@@ -117,7 +125,8 @@ register('ko-day', async (opts = {}) => {
     level: pack.level || p.ko_level || 1, score: { words: [0, 0], qa: [0, 0] },
   };
   S.rate = RATE[S.level] || 0.8;
-  if (S.c.cards[0]) prefetch(S.c.cards[0].ko);
+  loadingText('Getting Klaudia’s voice ready…');
+  await preloadAudio(lessonTexts(S.c), { wait: 2, maxMs: 8000 });
   const saved = readProgress();
   if (saved && saved.n === n && (saved.i > 0 || saved.sub > 0)) { S.i = Math.min(saved.i, 2); S.resume = saved.sub || 0; if (saved.score) S.score = saved.score; }
   try { runStep(S); }

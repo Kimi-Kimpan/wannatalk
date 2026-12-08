@@ -1,6 +1,6 @@
 // 하루 패키지: 편지 → 문장 카드 → 낱말 10개 → 묻고 답하기 → 3분 대화
-import { state, register, go, mount, on, $, esc, topBar, shuffle, today, loading, errorScreen, avatar, tileBuilder, toTiles, ICON, spotlight, clearSpotlight, hear, celebrate, carousel } from './ui.js';
-import { speak, prefetch, setVoiceLevel, cancelListening, canListen, bestSimilarity, sameSentence } from './speech.js';
+import { state, register, go, mount, on, $, esc, topBar, shuffle, today, loading, loadingText, errorScreen, avatar, tileBuilder, toTiles, ICON, spotlight, clearSpotlight, hear, celebrate, carousel } from './ui.js';
+import { speak, prefetch, preloadAudio, setVoiceLevel, cancelListening, canListen, bestSimilarity, sameSentence } from './speech.js';
 import { TOPICS, topicForDay, cycleForDay, SPEECH_RATE } from './content.js';
 import { TALK_SECONDS, TOTAL_DAYS } from './config.js';
 import * as api from './api.js';
@@ -58,9 +58,22 @@ function loadPack(day) {
   return preparing.get(day);
 }
 // 홈 화면이나 공부를 마친 뒤 다음 공부를 미리 만들어 둬요 (누르면 바로 시작)
+// 기다리는 동안 보여 줄 팁
+const TIPS = [
+  '<b>듣기</b>를 한 번 더 누르면 멈춰요. <b>천천히 듣기</b>로 한 번 더 들어 보세요.',
+  '따라 말할 때는 <b>크게, 또박또박</b> 말하면 클라우디아가 더 잘 알아들어요.',
+  '모르는 말은 <b>한국어로 말해도</b> 괜찮아요. 클라우디아가 영어로 바꿔 드려요.',
+  '영어 문장은 <b>소리 내어 세 번</b> 읽으면 훨씬 오래 기억에 남아요.',
+  '하루 15분, <b>매일 조금씩</b>이 한 번에 많이 하는 것보다 좋아요.',
+];
+// 레슨에 나오는 문장들 (나오는 순서대로)
+function lessonTexts(c) {
+  return [...(c.cards || []).map((x) => x.en), ...(c.words || []).map((x) => x.en), ...(c.questions || []).map((q) => q.en)];
+}
 export function prepareDay(day) {
   if (!day || day > TOTAL_DAYS || !state.profile) return;
-  loadPack(day).catch(() => {});
+  // 홈에서 미리: 오늘 레슨을 만들고, 레슨에 나올 소리까지 받아 둬요
+  loadPack(day).then((pack) => { setVoiceLevel(pack.level); return preloadAudio(lessonTexts(pack.content), { wait: 99, maxMs: 120000 }); }).catch(() => {});
 }
 async function makeOrGetPack(day) {
   const existing = await api.getPack(day);
@@ -74,11 +87,8 @@ async function makeOrGetPack(day) {
 }
 
 async function startDay({ day, review = false, startStep = null }) {
-  loading('클라우디아가 오늘 공부를 준비하고 있어요…');
-  const slow = setTimeout(() => {
-    const p = document.querySelector('.screen .lead');
-    if (p) p.textContent = '조금만 기다려 주세요. 새 공부를 만들 때는 30초쯤 걸려요…';
-  }, 12000);
+  loading('클라우디아가 오늘 공부를 준비하고 있어요…', { tips: TIPS });
+  const slow = setTimeout(() => loadingText('조금만 기다려 주세요. 새 공부를 만들 때는 30초쯤 걸려요…'), 12000);
   let pack;
   // 편지와 기억해 둔 이야기는 공부 내용과 함께 동시에 불러와요
   const letterP = review ? Promise.resolve(null) : api.pendingLetter(state.user.id).catch(() => null);
@@ -100,7 +110,9 @@ async function startDay({ day, review = false, startStep = null }) {
     score: { words: [0, 0], qa: [0, 0], talk: 0, letter: false },
   };
   setVoiceLevel(S.level);
-  if (S.c.cards[0]) prefetch(S.c.cards[0].en);
+  // 처음 두 문장 소리가 준비될 때까지 기다렸다가 시작해요 (나머지는 레슨 중에 뒤에서 받아요)
+  loadingText('클라우디아 목소리를 준비하고 있어요…');
+  await preloadAudio(lessonTexts(S.c), { wait: 2, maxMs: 8000 });
   if (!review) {
     const saved = readProgress();
     if (saved && saved.day === day) {

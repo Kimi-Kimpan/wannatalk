@@ -216,6 +216,27 @@ export function prefetch(text) {
   if (text && naturalReady()) naturalAudio(text).catch(() => {});
 }
 
+// 레슨에 나올 문장 소리를 미리 받아 둬요 (두 개씩 차례로). 앞의 `wait`개가 준비되면(또는 maxMs가 지나면) 끝나요.
+// 나머지는 레슨을 하는 동안 뒤에서 계속 받아요.
+let preloadGen = 0;
+export function preloadAudio(texts, { wait = 2, maxMs = 7000 } = {}) {
+  const list = [...new Set((texts || []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 40);
+  if (!list.length || !naturalReady()) return Promise.resolve();
+  const gen = ++preloadGen;
+  let idx = 0, doneCount = 0, release;
+  const ready = new Promise((r) => { release = r; });
+  const worker = async () => {
+    while (idx < list.length && gen === preloadGen && naturalReady()) {
+      const t = list[idx++];
+      try { if (!(await haveAudio(t))) await naturalAudio(t); } catch (e) { /* 건너뛰기 */ }
+      if (++doneCount >= Math.min(wait, list.length)) release();
+    }
+    release();
+  };
+  worker(); worker();
+  return Promise.race([ready, new Promise((r) => setTimeout(r, maxMs))]);
+}
+
 // 저장해 둔 소리가 너무 많아지면 오래된 것부터 지웁니다.
 async function pruneCache() {
   try {

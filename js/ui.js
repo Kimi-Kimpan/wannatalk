@@ -68,12 +68,33 @@ export function shuffle(arr) {
 export function today() {
   return new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD (내 기기 날짜)
 }
-export function loading(text) {
-  mount(`<section class="screen center">
+// 기다리는 화면. tips 를 주면 배울 거리를 하나씩 돌아가며 보여 줘요.
+let tipTimer = null;
+export function loading(text, { tips = null, en = false } = {}) {
+  clearInterval(tipTimer);
+  const list = Array.isArray(tips) ? tips.slice() : [];
+  let k = Math.floor(Math.random() * Math.max(1, list.length));
+  mount(`<section class="screen center loading-screen" ${en ? 'lang="en"' : ''}>
     <div class="spinner" aria-hidden="true"></div>
     <p class="lead">${esc(text)}</p>
+    ${list.length ? `<div class="tip-card" aria-live="polite"><p class="label">💡 ${en ? 'Tip' : '오늘의 팁'}</p><p class="tip-text" id="tipText">${list[k]}</p>
+      <div class="tip-dots">${list.map((_, i) => `<span class="${i === k ? 'on' : ''}"></span>`).join('')}</div></div>` : ''}
   </section>`);
+  if (list.length > 1) {
+    tipTimer = setInterval(() => {
+      const el = document.getElementById('tipText');
+      if (!el) { clearInterval(tipTimer); return; }
+      k = (k + 1) % list.length;
+      el.classList.add('fade');
+      setTimeout(() => {
+        el.innerHTML = list[k];
+        el.classList.remove('fade');
+        document.querySelectorAll('.tip-dots span').forEach((d, i) => d.classList.toggle('on', i === k));
+      }, 250);
+    }, 5000);
+  }
 }
+export function loadingText(text) { const el = document.querySelector('.loading-screen .lead'); if (el) el.textContent = text; }
 export function errorScreen(text, retry, back, en = false) {
   mount(`<section class="screen center" ${en ? 'lang="en"' : ''}>
     <p class="lead">${esc(text)}</p>
