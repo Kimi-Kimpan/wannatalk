@@ -83,6 +83,20 @@ export async function ai(action, payload = {}, ms = 100000) {
   return data;
 }
 
+// 소리를 조각조각 받는 요청 (클라우디아 목소리를 바로 들려주려고). Response 를 그대로 돌려줘요.
+export async function aiStream(action, payload = {}, signal) {
+  const { data } = await sb.auth.getSession();
+  const tok = data && data.session ? data.session.access_token : null;
+  if (!tok) throw new AIError('auth');
+  const res = await fetch(`${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/tutor`, {
+    method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}`, apikey: SUPABASE_ANON_KEY },
+    body: JSON.stringify({ action, ...payload }),
+  });
+  if (!res.ok || !res.body) throw new AIError(res.status === 401 ? 'auth' : 'ai_error');
+  return res;
+}
+
 export function aiMessage(e) {
   const code = e && e.code;
   if (code === 'busy') return '클라우디아가 잠깐 쉬는 중이에요. 1분 뒤에 다시 눌러 주세요.';

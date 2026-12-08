@@ -5,7 +5,7 @@
 // - 말 알아듣기: 마이크로 직접 녹음해서 서버가 받아 적습니다.
 //   (아이폰 홈 화면 앱에서는 브라우저 내장 음성 인식이 동작하지 않습니다.)
 //   녹음이 안 되는 기기에서만 브라우저 내장 음성 인식을 씁니다.
-import { ai, sb } from './api.js';
+import { ai, aiStream, sb } from './api.js';
 
 const synth = window.speechSynthesis || null;
 let voice = null;
@@ -261,6 +261,134 @@ function playUrl(url, { rate = 0.85 } = {}, my) {
   });
 }
 
+// ---- 바로 들려주기: 서버가 보내는 소리 조각을 받는 대로 이어서 재생해요 ------------------------
+// 처음 듣는 문장만 이렇게 해요. 다 받으면 WAV 로 저장해 두고, 다음부터는 저장한 소리를 바로 틀어요.
+const PlayAC = window.AudioContext || window.webkitAudioContext || null;
+let playCtx = null;
+function getPlayCtx() {
+  if (!PlayAC) return null;
+  if (!playCtx) { try { playCtx = new PlayAC(); } catch (e) { playCtx = null; } }
+  return playCtx;
+}
+// 아이폰은 처음 손으로 누를 때 소리를 켜 둬야 해요
+['touchend', 'click', 'keydown'].forEach((ev) => window.addEventListener(ev, () => {
+  const c = getPlayCtx();
+  if (c && c.state !== 'running') c.resume().catch(() => {});
+}, { capture: true, passive: true }));
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function streamPlay(text, my) {
+  return new Promise((resolve) => {
+    const c = getPlayCtx();
+    if (!c || c.state !== 'running') return resolve('failed');
+    const ac = new AbortController();
+    const sources = [];
+    const parts = [];
+    let nextAt = 0, started = false, ended = false, done = false, playing = 0, rate = 24000, whole = null;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      if (active === handle) active = null;
+      setTalking(false);
+      resolve(result);
+    };
+    const handle = { cancel() { ac.abort(); sources.forEach((x) => { try { x.stop(); } catch (e) { /* 무시 */ } }); finish('stopped'); } };
+    active = handle;
+    const play = (bytes) => {
+      const n = Math.floor(bytes.length / 2);
+      if (!n) return;
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, n * 2);
+      const buf = c.createBuffer(1, n, rate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.connect(c.destination);
+      const at = Math.max(c.currentTime + (started ? 0.02 : 0.06), nextAt);
+      src.start(at);
+      nextAt = at + buf.duration;
+      playing++;
+      sources.push(src);
+      src.onended = () => { playing--; if (ended && playing <= 0) finish('ok'); };
+      if (!started) { started = true; setUnlocked(); setTalking(true); }
+    };
+    (async () => {
+      try {
+        const res = await aiStream('ttsstream', { text, level: voiceLevel }, ac.signal);
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done: rdone } = await reader.read();
+          if (rdone) break;
+          if (my !== token) { ac.abort(); return; }
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i).trim();
+            buf = buf.slice(i + 1);
+            if (!line) continue;
+            const o = JSON.parse(line);
+            if (o.error) throw new Error(o.error);
+            if (o.a) {
+              if (/wav|mpeg|mp3|ogg|aac|mp4/i.test(o.m || '')) { whole = toBlob(o.a, o.m); continue; }   // 예비 목소리: 한 덩어리
+              rate = Number((/rate=(\d+)/.exec(o.m || '') || [])[1]) || 24000;
+              const bytes = b64ToBytes(o.a);
+              parts.push(bytes);
+              play(bytes);
+            }
+          }
+        }
+        if (whole && !parts.length) {
+          // 조각이 아니라 한 덩어리(OpenAI 등)로 왔으면 보통 방법으로 틀어요
+          const url = URL.createObjectURL(whole);
+          remember(cacheKey(text), url);
+          saveBlob(text, whole);
+          if (active === handle) active = null;
+          return resolve(await playUrl(url, {}, my));
+        }
+        ended = true;
+        if (!started) return finish('failed');
+        if (playing <= 0) finish('ok');
+        // 다 받은 소리는 저장해 두고 다음부터 바로 틀어요
+        const total = parts.reduce((x, p) => x + p.length, 0);
+        const all = new Uint8Array(total);
+        let o = 0;
+        for (const p of parts) { all.set(p, o); o += p.length; }
+        const wav = pcmToWav(all, rate);
+        remember(cacheKey(text), URL.createObjectURL(wav));
+        saveBlob(text, wav);
+      } catch (e) {
+        if (!started) finish(my !== token ? 'stopped' : 'failed');
+        else { ended = true; if (playing <= 0) finish('ok'); }
+      }
+    })();
+  });
+}
+function pcmToWav(bytes, rate) {
+  const h = new DataView(new ArrayBuffer(44));
+  const w = (o, str) => { for (let i = 0; i < str.length; i++) h.setUint8(o + i, str.charCodeAt(i)); };
+  w(0, 'RIFF'); h.setUint32(4, 36 + bytes.length, true); w(8, 'WAVE');
+  w(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true);
+  w(36, 'data'); h.setUint32(40, bytes.length, true);
+  return new Blob([h, bytes], { type: 'audio/wav' });
+}
+async function saveBlob(text, blob) {
+  try { const c = await caches.open(TTS_CACHE); await c.put(cacheKey(text), new Response(blob, { headers: { 'Content-Type': blob.type } })); } catch (e) { /* 무시 */ }
+}
+// 이미 받아 둔 소리가 있는지 (있으면 보통 방법으로 바로 틀어요)
+async function haveAudio(text) {
+  const key = cacheKey(text);
+  if (urls.has(key) || pending.has(key)) return true;
+  try { const c = await caches.open(TTS_CACHE); return !!(await c.match(key)); } catch (e) { return false; }
+}
+
 // 영어 문장을 읽어 줍니다.
 // 돌려주는 값: true = 끝까지 읽음(또는 소리를 낼 수 없었음), false = 중간에 멈춤(다른 버튼을 눌렀거나 화면이 바뀜)
 export async function speak(text, opts = {}) {
@@ -275,6 +403,16 @@ export async function speak(text, opts = {}) {
   let result = 'failed';
   if (opts.natural !== false && player && naturalReady()) {
     if (btn) btn.classList.add('loading');
+    // 처음 듣는 문장은 받는 대로 바로 들려줘요 (천천히 듣기는 다 받은 뒤 느리게 틀어요)
+    if ((opts.rate || 0.85) > 0.6 && !(await haveAudio(text))) {
+      result = await streamPlay(text, my);
+      if (btn) btn.classList.remove('loading');
+      if (my !== token) return false;
+      if (result === 'ok' || result === 'stopped') {
+        if (talkingEl === btn) { markButton(btn, false); talkingEl = null; }
+        return result === 'ok';
+      }
+    }
     try {
       const url = await naturalAudio(text);
       if (btn) btn.classList.remove('loading');

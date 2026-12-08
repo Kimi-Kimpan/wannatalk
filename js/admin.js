@@ -1,5 +1,5 @@
 // WannaTalk 관리자 화면
-import { sb, ai, configured, signInWithLink, freshLogin, inIOSBrowser, handoffCopy, loginWithId } from './api.js';
+import { sb, ai, aiStream, configured, signInWithLink, freshLogin, inIOSBrowser, handoffCopy, loginWithId } from './api.js';
 import { toAudioBlob } from './speech.js';
 import { TOPICS, LEVEL_NAMES } from './content.js';
 import { TOTAL_DAYS } from './config.js';
@@ -362,11 +362,39 @@ async function voicePanel() {
     ms.textContent = '만드는 중…';
     const t0 = performance.now();
     try {
-      const out = await ai('tts', { text: $(ko ? 'vKo' : 'vEn').value.trim(), level: Number($('vLevel').value), provider: p, voice: v, style: $('vStyle').checked }, 30000);
-      if (!out || !out.audio) throw new Error('no audio');
-      ms.textContent = `${((performance.now() - t0) / 1000).toFixed(1)}초 · ${out.model || ''}${out.voice && out.voice !== v ? ` (${out.voice})` : ''}`;
+      // 앱과 같은 방식(받는 대로 재생)으로: 첫 소리가 나기까지 걸린 시간을 보여 줘요
+      const res = await aiStream('ttsstream', { text: $(ko ? 'vKo' : 'vEn').value.trim(), level: Number($('vLevel').value), provider: p, voice: v, style: $('vStyle').checked });
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '', first = 0, pcm = [], mime = '', whole = null;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!line) continue;
+          const o = JSON.parse(line);
+          if (o.error) throw new Error(o.error);
+          if (o.a) {
+            if (!first) first = performance.now() - t0;
+            if (/wav|mpeg|mp3/i.test(o.m || '')) whole = toAudioBlob(o.a, o.m); else { pcm.push(o.a); mime = o.m; }
+          }
+        }
+      }
+      const total = performance.now() - t0;
+      let blob = whole;
+      if (!blob) {
+        const parts = pcm.map((b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+        const all = new Uint8Array(parts.reduce((x, q) => x + q.length, 0));
+        let o = 0; for (const q of parts) { all.set(q, o); o += q.length; }
+        let bin = ''; for (let k = 0; k < all.length; k += 0x8000) bin += String.fromCharCode.apply(null, all.subarray(k, k + 0x8000));
+        blob = toAudioBlob(btoa(bin), mime);
+      }
+      ms.textContent = `첫 소리 ${(first / 1000).toFixed(1)}초 · 전체 ${(total / 1000).toFixed(1)}초${whole ? ' · 예비 목소리' : ''}`;
       if (audio) audio.pause();
-      audio = new Audio(URL.createObjectURL(toAudioBlob(out.audio, out.mime)));
+      audio = new Audio(URL.createObjectURL(blob));
       audio.play();
     } catch (e) { ms.textContent = '실패: ' + (e && e.message ? e.message : ''); }
   };

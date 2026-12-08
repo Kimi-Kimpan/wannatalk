@@ -604,6 +604,87 @@ async function geminiSpeech(text: string, level: number, voice: string, style: b
   return null;
 }
 
+// 바로 들리게: Gemini 소리를 조각조각 받는 대로 앱에 흘려보내요 (한 줄에 하나씩 {"a": base64 PCM, "m": mime})
+// 첫 조각이 오기 전에 실패하면 한 번에 만드는 방식(speech)으로 보내요.
+function speechStream(b: any, m: Meter): Response {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(ctrl) {
+      const send = (o: unknown) => ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n"));
+      let sent = 0;
+      try {
+        const text = clip(b.text, 500).trim();
+        if (!text) throw new GeminiError(400, "empty text");
+        const cfg = await ttsConfig(b);
+        const key = Deno.env.get("GEMINI_API_KEY");
+        const voice = VOICE_RE.test(String(b.voice || "")) ? String(b.voice) : (VOICE_RE.test(String(cfg.voice || "")) ? cfg.voice : "Sulafat");
+        const style = typeof b.style === "boolean" ? b.style : !!cfg.style;
+        const level = levelOf(b.level);
+        if (key && cfg.provider !== "openai") {
+          const korean = /[\uAC00-\uD7A3]/.test(text);
+          const prompt = style ? `${STYLE[level] || STYLE[2]}${korean ? ", in natural standard Seoul Korean" : ""}:\n${text}` : text;
+          const model = (Deno.env.get("TTS_MODELS") || TTS_MODELS.join(",")).split(",")[0].trim();
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(), 20000);
+          const t0 = Date.now();
+          try {
+            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
+              method: "POST", signal: ac.signal,
+              headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+              body: JSON.stringify({
+                contents: [{ role: "user", parts: [{ text: prompt }] }],
+                generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
+              }),
+            });
+            if (res.ok && res.body) {
+              const reader = res.body.getReader();
+              const dec = new TextDecoder();
+              let buf = "";
+              let first = 0;
+              for (;;) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buf += dec.decode(value, { stream: true });
+                let i;
+                while ((i = buf.indexOf("\n")) >= 0) {
+                  const line = buf.slice(0, i).trim();
+                  buf = buf.slice(i + 1);
+                  if (!line.startsWith("data:")) continue;
+                  try {
+                    const d = JSON.parse(line.slice(5));
+                    for (const part of d?.candidates?.[0]?.content?.parts || []) {
+                      if (part.inlineData?.data) {
+                        if (!first) first = Date.now() - t0;
+                        send({ a: part.inlineData.data, m: part.inlineData.mimeType || "audio/L16;rate=24000" });
+                        sent++;
+                      }
+                    }
+                  } catch { /* 조각 하나 건너뛰기 */ }
+                }
+              }
+              console.log("tts stream", model, voice, "first", first, "ms total", Date.now() - t0, "ms chunks", sent);
+              if (sent) m.push({ provider: "gemini", model, units: text.length, cost: 0 });
+            } else {
+              console.error("tts stream error", model, res.status, (await res.text()).slice(0, 200));
+            }
+          } catch (e) {
+            console.error("tts stream failed", String(e).slice(0, 120));
+          } finally { clearTimeout(timer); }
+        }
+        if (!sent) {
+          const out = await speech(b, m);
+          send({ a: out.audio, m: out.mime, model: out.model });
+        }
+        send({ end: true });
+      } catch (e) {
+        try { send({ error: "tts_failed" }); } catch { /* 닫힘 */ }
+      }
+      ctrl.close();
+    },
+  });
+  return new Response(stream, { headers: { ...CORS, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" } });
+}
+
 async function speech(b: any, m?: Meter) {
   const text = clip(b.text, 500).trim();
   if (!text) throw new GeminiError(400, "empty text");
@@ -1048,7 +1129,7 @@ Deno.serve(async (req) => {
   }
 
   if (gone) return json({ error: "unauthorized" }, 401);
-  if (b && b.action === "tts") {
+  if (b && (b.action === "tts" || b.action === "ttsstream")) {
     try { b._db = createClient(url, key, { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${token}` } } }); } catch { /* 기본값 */ }
   }
   const meter: Meter = [];
@@ -1058,6 +1139,10 @@ Deno.serve(async (req) => {
   };
   try {
     if (b?.action === "ping") return json({ ok: true });
+    if (b?.action === "ttsstream") {
+      const res = speechStream(b, meter);
+      return res;
+    }
     const fn = handlers[b?.action];
     if (!fn) return json({ error: "unknown action" }, 400);
     const out = await fn(b, meter);
