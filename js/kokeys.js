@@ -199,8 +199,8 @@ register('ko-keys', (arg) => {
     on('next', () => next());
     on('hear', () => speak(t.kind === 'meet' ? sayable(t.target) : t.target, { rate: 0.8, button: $('hear') }));
     bindRoman();
-    // Hint는 기본 꺼짐. 모를 때만 잠깐 켜서 보고, 다음 문제에서는 다시 꺼져요 (새 글자 만나기는 자리를 알려 줘야 해서 켜짐)
-    let guide = t.kind === 'meet';
+    // Hint는 모든 연습에서 기본 꺼짐. 모를 때만 잠깐 켜서 보고, 다음 문제에서는 다시 꺼져요
+    let guide = false;
     // Hint: 누를 글쇠를 빛나게 / 다시 누르면 숨겨요
     const paintHint = () => { $('helpKey').classList.toggle('on', guide); $('helpKey').setAttribute('aria-pressed', String(guide)); };
     on('helpKey', () => { guide = !guide; paintHint(); refresh(); });
