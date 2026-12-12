@@ -1,7 +1,7 @@
 // 한글 키보드 레슨 (한국어를 배우는 사람, 영어 화면). AI 없이 앱 안에서만 동작해요.
 // 한 단원 = 새 글자 만나기 → 글자 조립 → 듣고 치기
 import { state, register, go, mount, on, $, esc, ICON, topBar, celebrate } from './ui.js';
-import { speak } from './speech.js';
+import { speak, stopSpeaking, preloadAudio } from './speech.js';
 import * as api from './api.js';
 import { ROWS, QWERTY, SHIFTED, BASE_OF, compose, keysFor, nextKey, parts, SOUND, sayable, UNITS, isVowel } from './hangul.js';
 // 자음은 주황, 모음은 파랑 (키보드·글자 칩·조립 칸 모두 같은 색)
@@ -114,6 +114,8 @@ register('ko-keys', (arg) => {
   ];
   let i = -1;
   let typed = [];
+  // 이 단원에서 읽어 줄 소리를 미리 받아 둬요 (문제가 나오는 순간 바로 들리게)
+  preloadAudio(tasks.map((t) => (t.kind === 'meet' ? sayable(t.target) : t.target)), { wait: 0, maxMs: 1 });
 
   const quit = () => { if (window.__kbKeys) window.removeEventListener('keydown', window.__kbKeys); go('ko-home'); };
 
@@ -160,6 +162,7 @@ register('ko-keys', (arg) => {
   }
 
   function next() {
+    stopSpeaking();   // 앞 문제 소리가 늦게 나오지 않게
     i += 1;
     typed = [];
     if (i >= tasks.length) return finish();
@@ -218,7 +221,6 @@ register('ko-keys', (arg) => {
         kb.glow(null);
         $('hint').innerHTML = '<span class="cheer">✓ Great!</span>';
         celebrate($('hint'));
-        if (t.kind !== 'meet') speak(t.target, { rate: 0.8 });
         $('next').textContent = 'Next';
         $('next').classList.add('ready');
         if (t.kind === 'meet') setTimeout(() => { if ($('next') && tasks[i] === t) next(); }, 1400);
@@ -233,8 +235,8 @@ register('ko-keys', (arg) => {
     }
     paintHint();
     refresh();
-    if (t.kind === 'meet') setTimeout(() => { if ($('hear') && tasks[i] === t) speak(sayable(t.target), { rate: 0.8, button: $('hear') }); }, 300);
-    if (t.kind === 'word') setTimeout(() => { if ($('hear') && tasks[i] === t) speak(t.target, { rate: 0.8, button: $('hear') }); }, 300);
+    // 새 문제가 나오면 그 글자·낱말을 한 번 읽어 줘요 (맞힌 뒤에는 읽지 않아요)
+    setTimeout(() => { if ($('hear') && tasks[i] === t) speak(t.kind === 'meet' ? sayable(t.target) : t.target, { rate: 0.8, button: $('hear') }); }, 300);
   }
 
   async function finish() {
