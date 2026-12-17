@@ -202,13 +202,14 @@ register('ko-keys', (arg) => {
     on('next', () => next());
     on('hear', () => speak(t.kind === 'meet' ? sayable(t.target) : t.target, { rate: 0.8, button: $('hear') }));
     bindRoman();
-    // Hint는 모든 연습에서 기본 꺼짐. 모를 때만 잠깐 켜서 보고, 다음 문제에서는 다시 꺼져요
+    // Hint는 기본 꺼짐. 누르면 지금 누를 글쇠 하나만 빛나고, 그 글쇠를 누르면 다시 꺼져요 (다음 글쇠는 직접 찾아봐요)
     let guide = false;
     // Hint: 누를 글쇠를 빛나게 / 다시 누르면 숨겨요
     const paintHint = () => { $('helpKey').classList.toggle('on', guide); $('helpKey').setAttribute('aria-pressed', String(guide)); };
     on('helpKey', () => { guide = !guide; paintHint(); refresh(); });
     const kb = bindKeyboard((j) => {
       if (j === 'BACK') typed.pop(); else if (!done) typed.push(j);
+      if (guide) { guide = false; paintHint(); }   // 힌트는 한 번(한 글쇠)만
       refresh();
     });
     let done = false;
